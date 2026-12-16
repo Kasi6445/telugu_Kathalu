@@ -16,7 +16,7 @@ def build_homepage(root):
         url = "/story/" + valid_slug(story.get("slug") or story["id"]) + "/"
         title = e(story["title"])
         return (f'<a class="{prefix}-card" href="{e(url)}" aria-label="{title}">'
-                f'<div class="{prefix}-card-img"><img loading="lazy" src="{e(safe_media_url(story.get("thumbnail", "")))}" alt="{title}"></div>'
+                f'<div class="{prefix}-card-img"><img loading="lazy" decoding="async" width="1024" height="1024" src="{e(safe_media_url(story.get("thumbnail", "")))}" alt="{title}"></div>'
                 f'<div class="{prefix}-card-body"><div class="{prefix}-card-title">{title}</div>'
                 f'<p class="{prefix}-card-moral">{e(story.get("moral", ""))}</p></div></a>')
     for identifier, selected, recent in [("recent-stories", stories[:10], True), ("all-stories", stories, False)]:
@@ -30,5 +30,17 @@ def build_homepage(root):
         content = re.sub(r'(<h1 id="hero-title">).*?(</h1>)', lambda m: m[1] + html.escape(hero["title"]) + m[2], content)
         content = re.sub(r'(<p id="hero-moral">).*?(</p>)', lambda m: m[1] + html.escape(hero.get("moral", "")) + m[2], content)
         content = re.sub(r'(<a class="hero-btn" id="hero-btn" href=")[^"]*(")', lambda m: m[1] + '/story/' + html.escape(hero.get("slug") or hero["id"], quote=True) + '/' + m[2], content)
+        # Social crawlers do not run JavaScript, so the share image must be in
+        # the static HTML. Only absolute https URLs on approved hosts are used.
+        try:
+            thumb = safe_media_url(hero.get("thumbnail", ""))
+        except ValueError:
+            thumb = ""
+        if thumb.startswith("https://"):
+            image = html.escape(thumb, quote=True)
+            content = re.sub(r'(<meta property="og:image"\s+content=")[^"]*(")',
+                             lambda m: m[1] + image + m[2], content, count=1)
+            content = re.sub(r'(<meta name="twitter:image"\s+content=")[^"]*(")',
+                             lambda m: m[1] + image + m[2], content, count=1)
     page.write_text(content, encoding="utf-8")
     return len(stories)

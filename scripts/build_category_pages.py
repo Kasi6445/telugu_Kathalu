@@ -54,7 +54,7 @@ def build_page(code, slug, te_name, en_name, color, stories):
     cards = "\n".join(
         f"""      <a class="v-card" href="/story/{valid_slug(s['slug'])}/" aria-label="{html.escape(s['title'], quote=True)}">
         <div class="v-card-img">
-          <img loading="lazy" src="{html.escape(safe_media_url(s['thumbnail']), quote=True)}" alt="{html.escape(s['title'], quote=True)}">
+          <img loading="lazy" decoding="async" width="1024" height="1024" src="{html.escape(safe_media_url(s['thumbnail']), quote=True)}" alt="{html.escape(s['title'], quote=True)}">
         </div>
         <div class="v-card-body">
           <div class="v-card-title">{html.escape(s['title'], quote=True)}</div>
