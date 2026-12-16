@@ -139,24 +139,10 @@ def _pro_call(prompt: str, config: types.GenerateContentConfig,
 
 
 def _generate_content_with_retry(client, model: str, contents, config,
-                                  max_retries: int = 5):
-    """Call generate_content with exponential backoff on 429 RESOURCE_EXHAUSTED."""
-    for attempt in range(max_retries + 1):
-        try:
-            return client.models.generate_content(
-                model=model, contents=contents, config=config
-            )
-        except Exception as exc:
-            err = str(exc)
-            if ("429" in err or "RESOURCE_EXHAUSTED" in err) and attempt < max_retries:
-                wait = 2 ** attempt + random.random()
-                logger.warning(
-                    f"RESOURCE_EXHAUSTED (attempt {attempt + 1}/{max_retries + 1})"
-                    f" — retrying in {wait:.1f}s"
-                )
-                time.sleep(wait)
-            else:
-                raise
+                                  max_retries: int = 8):
+    """Call generate_content with backoff on 429/5xx (see lib/ai_retry.py)."""
+    from lib.ai_retry import generate_with_retry
+    return generate_with_retry(client, model, contents, config, max_retries=max_retries)
 
 
 def _log_timing(model: str, elapsed: float) -> None:
@@ -1006,6 +992,65 @@ Return ONLY valid JSON:
 
 # ── Pass 4: Translations ─────────────────────────────────────────────────────
 
+_PASS4_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "title_en": {"type": "STRING"},
+        "moral_en": {"type": "STRING"},
+        "scenes": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "id": {"type": "INTEGER"},
+                    "text_en": {"type": "STRING"},
+                },
+                "required": ["id", "text_en"],
+            },
+        },
+    },
+    "required": ["title_en", "moral_en", "scenes"],
+}
+
+
+def _pass4_call(prompt: str, n_scenes: int, attempts: int = 2) -> dict | None:
+    """Run the translation call and return parsed JSON, or None after `attempts`.
+
+    Fixes for the old JSON parse failures:
+      - response_schema forces the exact shape,
+      - thinking disabled + max_output_tokens raised so long stories are not
+        cut off mid-JSON,
+      - _safe_json_parse (json_repair) as the parser.
+    """
+    config = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=_PASS4_SCHEMA,
+        temperature=0.3,
+        max_output_tokens=16384,
+        thinking_config=types.ThinkingConfig(thinking_budget=0),
+    )
+    client = make_client()
+    for attempt in range(1, attempts + 1):
+        t0 = time.time()
+        response = _generate_content_with_retry(client, NARRATION_MODEL, prompt, config)
+        _log_timing(NARRATION_MODEL, time.time() - t0)
+        text = response.text
+        if not text:
+            logger.warning(f"Pass 4 attempt {attempt}: empty response")
+            continue
+        try:
+            data = _safe_json_parse(text, context="pass4")
+        except Exception as e:
+            logger.warning(f"Pass 4 attempt {attempt}: unparseable JSON ({e})")
+            continue
+        if isinstance(data, dict) and data.get("title_en") and isinstance(data.get("scenes"), list):
+            if len(data["scenes"]) < n_scenes:
+                logger.warning(f"Pass 4 attempt {attempt}: {len(data['scenes'])}/{n_scenes} scenes")
+            return data
+        logger.warning(f"Pass 4 attempt {attempt}: JSON missing required keys")
+    return None
+
+
 def _pass4_translations(story: dict[str, Any]) -> dict[str, Any]:
     """Add _te_en (transliteration) and _en (English) fields to story and scenes.
 
@@ -1043,34 +1088,28 @@ Return exactly this structure:
   "scenes": [{{"id": 1, "text_en": "..."}}]
 }}"""
 
-    client = make_client()
-    t0 = time.time()
-    response = _generate_content_with_retry(
-        client, NARRATION_MODEL, prompt,
-        types.GenerateContentConfig(
-            response_mime_type='application/json',
-            temperature=0.3,
-        ),
-    )
-    elapsed = time.time() - t0
-    _log_timing(NARRATION_MODEL, elapsed)
+    translations = _pass4_call(prompt, n_scenes=len(story['scenes']))
+    if translations is None:
+        # English is optional on the site (story.html falls back to Telugu),
+        # so never throw away a finished story because translation failed.
+        logger.warning("Pass 4 failed twice — saving story without English translation")
+        story['translation_missing'] = True
+        return story
 
-    text = response.text
-    if text is None:
-        raise RuntimeError("Pass 4 (translations) returned no text")
-    try:
-        text = re.sub(r'^```json\s*|^```\s*|```$', '', text.strip(), flags=re.MULTILINE)
-        translations = json.loads(text)
-    except json.JSONDecodeError as e:
-        logger.error(f"Pass 4 JSON parse failed: {e}\nRaw response: {text[:500]}")
-        raise
-    story['title_en'] = translations['title_en']
-    story['moral_en'] = translations['moral_en']
+    story['title_en'] = str(translations.get('title_en', '')).strip()
+    story['moral_en'] = str(translations.get('moral_en', '')).strip()
 
-    scene_map = {s['id']: s for s in story['scenes']}
-    for t_scene in translations.get('scenes', []):
-        if t_scene['id'] in scene_map:
-            scene_map[t_scene['id']]['text_en'] = t_scene['text_en']
+    scene_map = {str(s['id']): s for s in story['scenes']}
+    for t_scene in translations.get('scenes', []) or []:
+        if not isinstance(t_scene, dict):
+            continue
+        sid = str(t_scene.get('id'))
+        if sid in scene_map and t_scene.get('text_en'):
+            scene_map[sid]['text_en'] = str(t_scene['text_en']).strip()
+
+    missing = [sid for sid, sc in scene_map.items() if not sc.get('text_en')]
+    if missing:
+        logger.warning(f"Pass 4: no English for scenes {missing}")
 
     logger.info(f"Pass 4 OK: translations added — '{story['title_en']}'")
     return story

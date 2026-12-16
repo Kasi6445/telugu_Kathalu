@@ -5,6 +5,8 @@
 /* Reset button defaults so .nav-pill, .cat-card etc look identical whether div or button */
 button { font-family: inherit; font-size: inherit; color: inherit; background: none; border: none; cursor: pointer; text-align: left; }
 
+html { overflow-x: hidden; }
+
 body {
   font-family: 'Noto Sans Telugu', 'Segoe UI', sans-serif;
   background:
@@ -13,6 +15,7 @@ body {
   background-color: #070b16;
   color: white;
   min-height: 100vh;
+  overflow-x: hidden;
 }
 
 /* ── SPLASH ── */
@@ -823,6 +826,7 @@ body.slideshow-mode {
   align-items: center;
   padding: 14px 18px;
   padding-top: max(16px, env(safe-area-inset-top));
+  transition: opacity 0.3s ease;
 }
 
 #back-link {
@@ -880,10 +884,13 @@ body.slideshow-mode {
   font-weight: 400;
   line-height: 1.68;
   color: white;
-  background: transparent;
+  background: rgba(0,0,0,0.55);
+  border: 1px solid rgba(255,255,255,0.1);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   display: block;
   padding: 8px 16px;
-  border-radius: 5px;
+  border-radius: 10px;
   max-height: 4.2em;
   overflow-y: scroll;
   scrollbar-width: none;
@@ -909,7 +916,7 @@ body.slideshow-mode {
 }
 .word-span:hover { color: #FFD580; }
 
-/* ── YouTube-style controls bar (always visible) ── */
+/* ── YouTube-style controls bar (auto-hides after inactivity) ── */
 #controls-bar {
   position: absolute;
   bottom: 0; left: 0; right: 0;
@@ -917,6 +924,20 @@ body.slideshow-mode {
   padding: 0 18px;
   padding-bottom: max(14px, env(safe-area-inset-bottom));
   background: linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.4) 70%, transparent 100%);
+  transition: opacity 0.3s ease;
+}
+
+/* ── Auto-hide (shared by #top-bar + #controls-bar) ── */
+.controls-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+/* Keyboard focus inside a bar always wins over the hidden state, even if the
+   JS focus-gate is ever bypassed — higher specificity than .controls-hidden alone. */
+#top-bar.controls-hidden:focus-within,
+#controls-bar.controls-hidden:focus-within {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* Segmented timeline */

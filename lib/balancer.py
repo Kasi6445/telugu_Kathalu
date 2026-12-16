@@ -7,7 +7,18 @@ from lib.config import make_client, save_categories
 logger = logging.getLogger(__name__)
 
 
-def pick_next_slot(categories: dict, index_stories: list) -> tuple[str, str, str]:
+def _topic_str(t) -> str:
+    """Topics are meant to be strings, but Gemini has returned dicts before and
+    those got saved into drafts/categories. Normalise so set/`in` never fail."""
+    if isinstance(t, str):
+        return t
+    if isinstance(t, dict):
+        return str(t.get("topic") or t.get("title") or t.get("id")
+                   or next(iter(t.values()), ""))
+    return "" if t is None else str(t)
+
+
+def pick_next_slot(categories: dict, index_stories: list, *, allow_expansion: bool = True) -> tuple[str, str, str]:
     """Return (cat_key, sub_key, topic) for the next story slot.
 
     Uses subcategory-aware least-count balancing with random tiebreak so no
@@ -28,8 +39,12 @@ def pick_next_slot(categories: dict, index_stories: list) -> tuple[str, str, str
     cat_key, sub_key = random.choice(candidates)
 
     sub_data    = categories[cat_key]["subcategories"][sub_key]
-    used_topics = {s.get("topic") for s in index_stories if s.get("topic")}
-    available   = [t for t in sub_data["topics"] if t not in used_topics]
+    used_topics = {_topic_str(s.get("topic")) for s in index_stories if s.get("topic")}
+    available   = [_topic_str(t) for t in sub_data["topics"]
+                   if _topic_str(t) and _topic_str(t) not in used_topics]
+
+    if not available and not allow_expansion:
+        return cat_key, sub_key, "[No unused topics; dry run does not expand topics]"
 
     if not available:
         logger.info(f"All topics used in {cat_key}/{sub_key} — auto-expanding via Gemini")
@@ -55,7 +70,7 @@ def _generate_new_topics(cat_key: str, sub_key: str, categories: dict, index_sto
 
     # Build concept fingerprints from ALL existing stories to avoid conceptual repetition
     # (not just topic string matching — Gemini must avoid the same moral/theme entirely)
-    used_topics  = [s.get("topic",  "") for s in index_stories if s.get("topic")]
+    used_topics  = [_topic_str(s.get("topic")) for s in index_stories if s.get("topic")]
     used_morals  = [s.get("moral",  "") for s in index_stories if s.get("moral")]
     used_titles  = [s.get("title",  "") for s in index_stories if s.get("title")]
     used_chars   = [s.get("main_character", "") for s in index_stories if s.get("main_character")]
@@ -88,35 +103,18 @@ def _generate_new_topics(cat_key: str, sub_key: str, categories: dict, index_sto
         f"Each topic must represent a completely new concept not covered above."
     )
 
-    import random, time
+    from lib.ai_retry import generate_with_retry
     client = make_client()
-    max_retries = 5
-    for _attempt in range(max_retries + 1):
-        try:
-            response = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.9,
-                ),
-            )
-            break
-        except Exception as exc:
-            err = str(exc)
-            if ("429" in err or "RESOURCE_EXHAUSTED" in err) and _attempt < max_retries:
-                wait = 2 ** _attempt + random.random()
-                logger.warning(f"RESOURCE_EXHAUSTED (attempt {_attempt + 1}/{max_retries + 1}) — retrying in {wait:.1f}s")
-                time.sleep(wait)
-            else:
-                raise
+    response = generate_with_retry(
+        client, "gemini-2.5-flash", prompt,
+        types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.9,
+        ),
+    )
     raw = json.loads(response.text)
     # Gemini occasionally returns a list of dicts instead of plain strings;
     # normalise to strings so callers can safely do `t not in used_topics` (a set).
-    return [
-        t if isinstance(t, str)
-        else (t.get("topic") or t.get("title") or t.get("id")
-              or str(next(iter(t.values()), "")))
-        for t in raw
-        if t
-    ]
+    if isinstance(raw, dict):   # {"topics": [...]} shape
+        raw = raw.get("topics") or next(iter(raw.values()), [])
+    return [_topic_str(t) for t in raw if t and _topic_str(t)]

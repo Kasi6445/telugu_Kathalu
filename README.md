@@ -23,7 +23,7 @@ Auto-generated Telugu moral and folk stories with AI text, AI images, and AI TTS
 ```bash
 git clone <repo-url>
 cd story-builder-app
-pip install -r requirements.txt
+python -m pip install --require-hashes -r requirements.lock
 ```
 
 ### 2. Configure environment variables
@@ -172,6 +172,33 @@ Open `categories.json`. Each category has 3 subcategories with a list of topics.
 ```
 
 The balancer picks the least-used subcategory automatically. If a subcategory runs out of topics, Gemini auto-generates more.
+
+---
+
+## YouTube Shorts pipeline
+
+Generates a 30-45s 9:16 vertical video from any published story, for YouTube/Instagram/TikTok.
+
+```bash
+python compose_shorts.py stories/20260610_211015/story.json
+python compose_shorts.py stories/20260610_211015/story.json --output my_short.mp4
+python compose_shorts.py stories/20260610_211015/story.json --scenes 2,4   # force scene images
+```
+
+**Pipeline (`compose_shorts.py` v3):**
+1. `generate_hook_script()` — one Gemini call producing a hook (start line + 3-4 punchy lines) + which story scene images to use
+2. `synthesize_hook()` — Gemini TTS per line (no Chirp3 fallback for the hook)
+3. `_fit_9x16_blurfill()` — blurred/scaled background fill from the 1024×1024 scene images (no center-crop)
+4. `ffmpeg` mux — CRF 19, preset medium, yuv420p, AAC 128k
+5. A CTA card at the end pointing viewers to telugukathalu.in for the full story
+
+No burned-in captions on the video frames by default — clean visual only.
+
+**Word-by-word animated captions (`word_caption.py` + `shape_telugu.py`):**
+- `shape_telugu.py` renders individual Telugu words via **HarfBuzz + FreeType** (not PIL's text layout) so conjunct consonants (ఒత్తులు) render correctly — PIL's own shaping breaks them. `python shape_telugu.py` writes `word_test.png` as a standalone eyeball test.
+- `word_caption.py` uses `faster-whisper` to get per-word timings from the hook audio, maps them onto the original script words (falls back to pixel-width-proportional distribution), and animates each word with a spring/ease-out-back bounce (active word = brand gold, resting words = dimmed white).
+
+**TTS A/B testing (`tts_ab_test.py`):** standalone, disposable script comparing Gemini TTS vs. Cloud TTS Chirp3-HD (plain text) output side by side. Not imported by the pipeline. Outputs to `stories/<id>/_ab_test/`.
 
 ---
 
@@ -420,3 +447,11 @@ gcloud config set project telugu-kathalu-493805
 1. Remove `GCP_PROJECT_ID` from `.env` — all calls will raise RuntimeError
 2. Or: in GCP console → IAM → revoke the service account / user permissions on the project
 3. For TTS specifically: Cloud Console → APIs & Services → disable Cloud Text-to-Speech API
+
+
+## Security updates and deployment
+
+See [SECURITY.md](SECURITY.md) for validation requirements, private-file exclusions,
+credential storage, dependency installation and Cloudflare setup.
+Cloudflare must build with `python scripts/build_public.py` and publish `public`,
+not the repository root. Older drafts require validation before promotion.

@@ -18,6 +18,7 @@ import re
 from datetime import date as _date
 from pathlib import Path
 
+from lib.security import valid_slug, timestamp_path, validate_content
 import os as _os
 
 BASE_URL     = "https://www.telugukathalu.in"
@@ -28,7 +29,7 @@ _ICON_512    = f"{BASE_URL}/static/icon-512.png"
 _GA_ID       = "G-39G2696KDV"
 _GSV         = "tYMx4Habst2Z266zGxzjvxtzrq8zAvVMljjU4MBXFfc"
 # Bumped by scripts/bump-css-version.js — keep in sync with index.html / story.html.
-CSS_VERSION  = 31
+CSS_VERSION  = 33
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -61,6 +62,8 @@ def _e(val: str) -> str:
 
 def generate_story_head(story: dict, slug: str, timestamp: str) -> str:
     """Render the per-story <head>...</head> block as a string."""
+    valid_slug(slug)
+    timestamp_path(Path(__file__).parent.parent / "stories", timestamp)
     title    = story["title"]
     moral    = story.get("moral", "")
     category = story.get("category", "")
@@ -141,6 +144,7 @@ def generate_story_head(story: dict, slug: str, timestamp: str) -> str:
         f'  window.STORY_TIMESTAMP = "{timestamp}";',
         "</script>",
         "",
+        '<script src="/static/security.js?v=1"></script>',
         "<!-- Site assets -->",
         '<link rel="icon" href="/favicon.ico">',
         '<link rel="manifest" href="/manifest.json">',
@@ -232,7 +236,10 @@ def generate_story_page(story: dict, slug: str, timestamp: str, story_template: 
 
 def write_story_page(slug: str, html: str, output_root: str = ".") -> Path:
     """Write to /story/{slug}/index.html, creating the directory if needed."""
+    valid_slug(slug)
     out_dir = Path(output_root) / "story" / slug
+    if out_dir.resolve().parent != (Path(output_root) / "story").resolve():
+        raise ValueError("Story output path escapes root")
     out_dir.mkdir(parents=True, exist_ok=True)
     out_file = out_dir / "index.html"
     out_file.write_text(html, encoding="utf-8")

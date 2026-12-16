@@ -19,6 +19,34 @@ GCP_LOCATION    = os.getenv("GCP_LOCATION", "us-central1")
 # Never set this to true in a production environment with GCP_PROJECT_ID available.
 ALLOW_AI_STUDIO = os.getenv("ALLOW_AI_STUDIO", "false").lower() == "true"
 
+
+# ── AI kill switch ────────────────────────────────────────────────────────────
+# Every paid AI call (Gemini text, Gemini TTS, Gemini/Imagen images, Cloud TTS)
+# is refused unless AI_ENABLED=true is set in the environment or .env.
+# Default is OFF so a stray commit, workflow run or script can never spend money.
+class AIGuardError(BaseException):
+    """Base for spend guards. Subclasses BaseException on purpose, so the many
+    `except Exception:` retry/fallback blocks in the pipeline cannot swallow it
+    and quietly try another paid model instead."""
+
+
+class AIDisabledError(AIGuardError):
+    """Raised when code tries to call a paid AI API while AI_ENABLED is not true."""
+
+
+def ai_enabled() -> bool:
+    return os.getenv("AI_ENABLED", "false").strip().lower() == "true"
+
+
+def require_ai_enabled(what: str = "AI call") -> None:
+    """Raise AIDisabledError unless AI_ENABLED=true. Call before any paid API client."""
+    if not ai_enabled():
+        raise AIDisabledError(
+            f"[AI OFF] Refusing {what}: AI_ENABLED is not 'true'. "
+            "Set AI_ENABLED=true in .env (local) or the AI_ENABLED repository "
+            "variable (GitHub Actions) only when you have credits and want to spend them."
+        )
+
 # ── Startup routing log — prints once at import time ──────────────────────────
 if GCP_PROJECT_ID:
     print(
@@ -39,13 +67,17 @@ else:
 def make_client():
     """Return a Gemini client routed to Vertex AI when GCP_PROJECT_ID is set.
 
-    Safety guard: if GCP_PROJECT_ID is absent and ALLOW_AI_STUDIO is not
-    explicitly 'true', raises RuntimeError instead of silently billing AI Studio.
+    Guards, in order:
+      1. AI kill switch: raises AIDisabledError unless AI_ENABLED=true.
+      2. If GCP_PROJECT_ID is absent and ALLOW_AI_STUDIO is not 'true', raises
+         RuntimeError instead of silently billing AI Studio.
 
-    The client is automatically wrapped in CostTrackedClient so every
-    generate_content call is logged to logs/cost_audit.jsonl without any
-    per-module changes.
+    The client is always wrapped in CostTrackedClient, which logs every call to
+    logs/cost_audit.jsonl and enforces the per-run call and spend budget
+    (AI_MAX_CALLS_PER_RUN, AI_MAX_USD_PER_RUN). If the wrapper cannot be loaded
+    we refuse to return an unguarded client.
     """
+    require_ai_enabled("Gemini client")
     from google import genai
 
     if GCP_PROJECT_ID:
@@ -60,12 +92,8 @@ def make_client():
             )
         client = genai.Client(api_key=GEMINI_API_KEY)
 
-    try:
-        from lib.cost_tracker import CostTrackedClient
-        return CostTrackedClient(client)
-    except Exception:
-        # If cost_tracker is unavailable for any reason, return the plain client.
-        return client
+    from lib.cost_tracker import CostTrackedClient
+    return CostTrackedClient(client)
 
 BASE_URL = "https://www.telugukathalu.in"
 

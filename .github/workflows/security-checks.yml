@@ -1,0 +1,29 @@
+name: Offline Security Checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Install reviewed dependencies
+        run: pip install --require-hashes -r requirements.lock
+      - name: Test publishing and rendering boundaries
+        run: |
+          python -m pytest --rootdir . --confcutdir . tests -q
+          node tests/security_js_tests.cjs
+      - name: Build allowlisted public output
+        run: python scripts/build_public.py

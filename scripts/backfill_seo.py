@@ -71,6 +71,8 @@ def main():
     sitemap_path.write_text(generate_sitemap_xml(stories), encoding="utf-8")
     print(f"[ok] sitemap.xml ({len(stories) + 1} URLs with image:image entries)")
 
+    from lib.homepage_writer import build_homepage
+    build_homepage(ROOT)
     print("\nBackfill complete.")
 
 

@@ -145,6 +145,8 @@ def check_3_cloud_tts(audio_out: Path) -> bool:
         from lib.cost_tracker import log_tts_call, set_stage
 
         set_stage("smoke_test_tts")
+        from lib.config import require_ai_enabled
+        require_ai_enabled("Cloud TTS smoke test")
         client = texttospeech.TextToSpeechClient()
 
         text = "నమస్తే"    # "namaste" in Telugu script

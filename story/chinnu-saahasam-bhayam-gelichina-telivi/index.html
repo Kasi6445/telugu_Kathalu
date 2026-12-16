@@ -70,6 +70,7 @@
   window.STORY_TIMESTAMP = "20260531_221103";
 </script>
 
+<script src="/static/security.js?v=1"></script>
 <!-- Site assets -->
 <link rel="icon" href="/favicon.ico">
 <link rel="manifest" href="/manifest.json">
@@ -78,7 +79,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://www.googletagmanager.com">
-<link rel="stylesheet" href="/static/style.css?v=31">
+<link rel="stylesheet" href="/static/style.css?v=33">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Telugu:wght@400;700&display=swap" rel="stylesheet">
 
 <!-- Google Analytics -->
@@ -171,6 +172,14 @@
     let _textTimeout     = null;
     let _playTimeout     = null;
     let _preloadedImages = {}; // sceneId -> Image, kept alive to prevent GC
+
+    // ── AUTO-HIDE CONTROLS STATE ────────────────────────────────────────────────
+    const AUTOHIDE_DELAY_MS    = 3000;
+    let _autoHideArmed         = false;  // becomes true once playback actually starts
+    let _controlsVisible       = true;
+    let _focusInsideControls   = false;
+    let _hideControlsTimer     = null;
+    let _tapControlsWereHidden = false;  // snapshot at touchstart, consumed at touchend
 
     // ── WORD HIGHLIGHT STATE ───────────────────────────────────────────────────
     let _wordSpans        = [];
@@ -324,10 +333,12 @@
           renderedW = vh * imgAspect;
           imgLeft   = (vw - renderedW) / 2;
         }
-        const pad = renderedW * 0.02;
+        const pad      = renderedW * 0.02;
+        const desiredW = renderedW - pad * 2;
+        const cappedW  = Math.min(desiredW, vw * 0.70);
         const box = document.getElementById('subtitle-box');
-        box.style.left      = (imgLeft + pad) + 'px';
-        box.style.width     = (renderedW - pad * 2) + 'px';
+        box.style.left      = (imgLeft + (renderedW - cappedW) / 2) + 'px';
+        box.style.width     = cappedW + 'px';
         box.style.transform = 'none';
       };
       if (preloaded.naturalWidth) apply();
@@ -455,6 +466,7 @@
 
         setupSwipeGesture();
         setupKeyboard();
+        setupAutoHideControls();
         window.addEventListener('resize', () => {
           if (story) positionSubtitleForImage(story.scenes[currentIndex].id);
         });
@@ -579,6 +591,7 @@
         isPlaying = true;
         updatePlayBtn();
         hideTapOverlay();
+        armAutoHide();
       }).catch(() => {
         isPlaying = false;
         updatePlayBtn();
@@ -638,6 +651,7 @@
         showScene(currentIndex + 1);
       } else {
         stopAllAudio();
+        if (_hideControlsTimer) { clearTimeout(_hideControlsTimer); _hideControlsTimer = null; }
         document.getElementById('slideshow').style.display = 'none';
         document.getElementById('moral-screen').style.display = 'flex';
         loadRelatedStories();
@@ -813,11 +827,11 @@
         picks.forEach(s => {
           const div = document.createElement('div');
           div.className = 'related-card';
-          div.onclick = () => window.location.href = `/story/${s.slug || s.id}/`;
+          div.onclick = () => window.location.href = StorySecurity.storyPath(s.slug || s.id);
           div.innerHTML = `
-            <img class="related-card-thumb" src="${s.thumbnail}" alt="${s.title}" loading="lazy">
+            <img class="related-card-thumb" src="${StorySecurity.html(StorySecurity.media(s.thumbnail))}" alt="${StorySecurity.html(s.title)}" loading="lazy">
             <div>
-              <div class="related-card-title">${s.title}</div>
+              <div class="related-card-title">${StorySecurity.html(s.title)}</div>
               <div class="related-card-cat">${(CATEGORIES[s.category] || {}).te || s.category}</div>
             </div>`;
           container.appendChild(div);
@@ -892,6 +906,7 @@
     }
     function startFromTap() {
       hideTapOverlay();
+      armAutoHide();
       const scene = story.scenes[currentIndex];
       const audio = document.getElementById(`audio-${scene.id}`);
       if (!audio) return;
@@ -909,6 +924,8 @@
       el.addEventListener('touchstart', e => {
         touchStartX = e.touches[0].clientX;
         touchStartY = e.touches[0].clientY;
+        _tapControlsWereHidden = !_controlsVisible; // snapshot BEFORE this touch reveals anything
+        showControls();
       }, { passive: true });
       el.addEventListener('touchend', e => {
         const dx = e.changedTouches[0].clientX - touchStartX;
@@ -920,7 +937,13 @@
           const onUI = tgt.closest('#controls-bar') || tgt.closest('#top-bar')
                     || tgt.closest('#fav-btn') || tgt.closest('#tap-start-overlay')
                     || tgt.closest('.word-span');
-          if (!onUI) toggleCurrentAudio();
+          if (onUI) return;
+          if (_tapControlsWereHidden) {
+            showControls();       // reveal-only tap — no play/pause side effect
+          } else {
+            toggleCurrentAudio();
+            showControls();       // restart the 3s timer
+          }
         }
       }, { passive: true });
     }
@@ -931,6 +954,57 @@
         if (e.key === 'ArrowRight') nextScene();
         if (e.key === 'ArrowLeft')  prevScene();
         if (e.key === ' ') { e.preventDefault(); toggleCurrentAudio(); }
+      });
+    }
+
+    // ── AUTO-HIDE CONTROLS ────────────────────────────────────────────────────
+    function showControls() {
+      if (!_autoHideArmed) return; // nothing fades before the story actually starts
+      if (!_controlsVisible) {
+        document.getElementById('top-bar').classList.remove('controls-hidden');
+        document.getElementById('controls-bar').classList.remove('controls-hidden');
+        _controlsVisible = true;
+      }
+      scheduleHideControls();
+    }
+
+    function hideControls() {
+      document.getElementById('top-bar').classList.add('controls-hidden');
+      document.getElementById('controls-bar').classList.add('controls-hidden');
+      _controlsVisible   = false;
+      _hideControlsTimer = null;
+    }
+
+    function scheduleHideControls() {
+      if (_hideControlsTimer) { clearTimeout(_hideControlsTimer); _hideControlsTimer = null; }
+      if (_focusInsideControls) return; // don't count down while focus is inside the bars
+      _hideControlsTimer = setTimeout(hideControls, AUTOHIDE_DELAY_MS);
+    }
+
+    function armAutoHide() {
+      if (_autoHideArmed) return; // idempotent — safe to call every scene
+      _autoHideArmed = true;
+      showControls();             // kicks off the first 3s countdown
+    }
+
+    function setupAutoHideControls() {
+      document.addEventListener('mousemove', () => showControls());
+      document.addEventListener('click',     () => showControls());
+      document.addEventListener('keydown',   () => showControls());
+
+      const topBar      = document.getElementById('top-bar');
+      const controlsBar = document.getElementById('controls-bar');
+      [topBar, controlsBar].forEach(bar => {
+        bar.addEventListener('focusin', () => {
+          _focusInsideControls = true;
+          if (_hideControlsTimer) { clearTimeout(_hideControlsTimer); _hideControlsTimer = null; }
+          showControls();
+        });
+        bar.addEventListener('focusout', e => {
+          if (topBar.contains(e.relatedTarget) || controlsBar.contains(e.relatedTarget)) return;
+          _focusInsideControls = false;
+          scheduleHideControls(); // fresh 3s grace period once focus truly leaves
+        });
       });
     }
 

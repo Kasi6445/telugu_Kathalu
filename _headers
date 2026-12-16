@@ -19,3 +19,14 @@
 
 /.well-known/apple-app-site-association
   Content-Type: application/json
+
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Strict-Transport-Security: max-age=31536000
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://pub-558b12062e854257a35815cd84959ad0.r2.dev https://*.google-analytics.com https://*.googletagmanager.com https://www.google.com; media-src 'self' https://pub-558b12062e854257a35815cd84959ad0.r2.dev; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://analytics.google.com https://www.google.com https://*.googletagmanager.com https://cloudflareinsights.com https://pub-558b12062e854257a35815cd84959ad0.r2.dev; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'
+
+/static/security.js
+  Cache-Control: no-cache

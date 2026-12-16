@@ -20,6 +20,17 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _ai_on_for_tracker_tests(monkeypatch):
+    """These tests use mock clients only; turn the spend guard's switch on
+    and reset the per-run budget so the ceiling logic itself is exercised."""
+    import lib.cost_tracker as ct
+    monkeypatch.setenv("AI_ENABLED", "true")
+    ct.reset_run_budget()
+    yield
+    ct.reset_run_budget()
+
+
 # ── helpers ───────────────────────────────────────────────────────────────────
 
 def _read_records(log_path: Path) -> list[dict]:

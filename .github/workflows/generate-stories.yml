@@ -1,8 +1,14 @@
 name: Generate Stories
 
+# SPEND GUARD: this workflow is the only one that calls paid AI APIs.
+# It does nothing unless the repository variable AI_ENABLED is set to 'true'
+# (Settings > Secrets and variables > Actions > Variables). Leave it unset
+# while you have no AI credits. Budget per run comes from AI_MAX_USD_PER_RUN
+# and AI_MAX_CALLS_PER_RUN variables (defaults: $1.50, 80 calls).
 on:
+  # Re-enable only after AI_ENABLED is set and billing alerts exist:
   # schedule:
-    # - cron: '7 */2 * * *'    # generate 12x/day
+  #   - cron: '7 3 * * *'    # 1 story a day
   workflow_dispatch:
 
 concurrency:
@@ -16,25 +22,26 @@ permissions:
 
 jobs:
   generate:
+    if: ${{ vars.AI_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install --require-hashes -r requirements.lock
 
       - name: Generate one story
         run: python generate.py
@@ -42,6 +49,9 @@ jobs:
           GCP_PROJECT_ID: telugu-kathalu-493805
           GCP_LOCATION: us-central1
           ALLOW_AI_STUDIO: 'false'
+          AI_ENABLED: ${{ vars.AI_ENABLED }}
+          AI_MAX_USD_PER_RUN: ${{ vars.AI_MAX_USD_PER_RUN || '1.50' }}
+          AI_MAX_CALLS_PER_RUN: ${{ vars.AI_MAX_CALLS_PER_RUN || '80' }}
           R2_BASE_URL: https://pub-558b12062e854257a35815cd84959ad0.r2.dev
 
       - name: Upload draft media to R2
@@ -49,10 +59,10 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
-          pip install awscli --quiet
+          pip install --require-hashes -r requirements.lock --quiet
           aws s3 sync drafts/ s3://${{ secrets.R2_BUCKET_NAME }}/stories/ \
             --endpoint-url https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com \
-            --exclude "*.json" \
+            --exclude "*" \
             --include "*.jpg" \
             --include "*.png" \
             --include "*.mp3" \

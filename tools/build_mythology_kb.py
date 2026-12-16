@@ -393,6 +393,9 @@ def main():
         print("ERROR: GEMINI_API_KEY not set. Check your .env file.")
         sys.exit(1)
 
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from lib.config import require_ai_enabled
+    require_ai_enabled("mythology KB build (AI Studio)")
     client = genai.Client(api_key=GEMINI_API_KEY)
 
     print("=" * 60)

@@ -1,5 +1,5 @@
-const CACHE_NAME    = 'telugu-kathalu-v8';
-const RUNTIME_CACHE = 'telugu-kathalu-runtime-v8';
+const CACHE_NAME    = 'telugu-kathalu-v9';
+const RUNTIME_CACHE = 'telugu-kathalu-runtime-v9';
 
 const PRECACHE_ASSETS = [
   '/static/style.css',
@@ -36,7 +36,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
 
   // Only handle same-origin requests
-  if (url.origin !== location.origin) return;
+  if (url.origin !== location.origin || request.method !== 'GET') return;
 
   // Never intercept HTML page navigations — let the browser fetch them directly.
   // This prevents ERR_FAILED on page links and keeps HTML always fresh.
@@ -44,10 +44,9 @@ self.addEventListener('fetch', event => {
 
   const path = url.pathname;
 
-  // JSON — stale-while-revalidate: serve cached version immediately so the
-  // page renders without waiting for the network, then update cache in background.
-  if (path.endsWith('.json')) {
-    event.respondWith(staleWhileRevalidate(request));
+  // JSON — network first, so withdrawn or corrected content is not kept stale.
+  if (path === '/stories/index.json' || path === '/categories.json' || /^\/stories\/\d{8}_\d{6}\/story\.json$/.test(path)) {
+    event.respondWith(networkFirstJSON(request));
     return;
   }
 
@@ -63,22 +62,27 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // CSS / JS / icons — cache-first (precached on install)
-  event.respondWith(cacheFirst(request, CACHE_NAME));
+  // Cache only public CSS/JS/icons; leave other paths to the network.
+  if (/^\/static\/.*\.(css|js|ico)$/.test(path)) event.respondWith(cacheFirst(request, CACHE_NAME));
 });
 
 // ── STRATEGIES ───────────────────────────────────────────────────────────────
-// Serve from cache immediately (instant render), then fetch fresh copy in
-// background and update cache for next visit. Falls back to network on first load.
-async function staleWhileRevalidate(request) {
+// Use the latest JSON online; cached content is an offline fallback.
+async function networkFirstJSON(request) {
   const cached = await caches.match(request);
-  const fetchPromise = fetch(request).then(response => {
+  const fetchPromise = fetch(request, { cache: 'no-cache' }).then(async response => {
     if (response.ok) {
-      caches.open(RUNTIME_CACHE).then(cache => cache.put(request, response.clone()));
+      const cache = await caches.open(RUNTIME_CACHE);
+      await cache.put(request, response.clone());
+      const keys = await cache.keys();
+      for (const key of keys.slice(0, Math.max(0, keys.length - 200))) await cache.delete(key);
+    } else if (response.status === 404 || response.status === 410) {
+      const cache = await caches.open(RUNTIME_CACHE);
+      await cache.delete(request);
     }
     return response;
   }).catch(() => null);
-  return cached || await fetchPromise || new Response('{}', {
+  return await fetchPromise || cached || new Response('{}', {
     headers: { 'Content-Type': 'application/json' }
   });
 }
@@ -91,7 +95,9 @@ async function cacheFirst(request, cacheName) {
     const response = await fetch(request);
     if (response.ok) {
       const cache = await caches.open(cacheName);
-      cache.put(request, response.clone());
+      await cache.put(request, response.clone());
+      const keys = await cache.keys();
+      for (const key of keys.slice(0, Math.max(0, keys.length - 200))) await cache.delete(key);
     }
     return response;
   } catch (_) {

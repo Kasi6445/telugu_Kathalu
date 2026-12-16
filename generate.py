@@ -18,7 +18,7 @@ import sys
 from datetime import datetime
 sys.stdout.reconfigure(encoding="utf-8")
 
-from lib.config import load_categories, load_index, DRAFTS_DIR, LOGS_DIR
+from lib.config import load_categories, load_index, ai_enabled, DRAFTS_DIR, LOGS_DIR
 from lib.balancer import pick_next_slot
 from lib.story_gen import generate_story
 from lib.tts import synthesize_story
@@ -85,7 +85,9 @@ def main():
 
         logger.info(f"Forced slot: {cat_key}/{sub_key} — {topic}")
     else:
-        cat_key, sub_key, topic = pick_next_slot(categories, stories)
+        cat_key, sub_key, topic = pick_next_slot(
+            categories, stories, allow_expansion=(not args.dry_run and ai_enabled())
+        )
 
     cat = categories[cat_key]
     sub = cat["subcategories"][sub_key]
@@ -101,12 +103,19 @@ def main():
         print("\n✅ Dry-run complete — no API calls made.")
         return
 
+    if not ai_enabled():
+        print("\n⛔ AI_ENABLED is not 'true' — no story generated and no money spent.")
+        print("   Set AI_ENABLED=true in .env (or the GitHub repository variable) to generate.")
+        return
+
     # ── Story generation with validation loop ────────────────────────────────
     story  = None
     scores = None
 
-    for attempt in range(1, 4):
-        logger.info(f"Generation attempt {attempt}/3")
+    # generate_story() already retries narration up to 3 times internally, so
+    # keep this outer safety-validation loop at 2 to cap paid calls per run.
+    for attempt in range(1, 3):
+        logger.info(f"Generation attempt {attempt}/2")
         candidate = generate_story(cat_key, sub_key, topic, categories, stories)
         scores    = validate_story(candidate)
 
@@ -115,11 +124,11 @@ def main():
             break
         logger.warning(
             f"Rejected (avg={scores['average']}, safety={scores['content_safety']}) "
-            f"— retrying ({attempt}/3)"
+            f"— retrying ({attempt}/2)"
         )
 
     if story is None:
-        logger.error("All 3 attempts failed validation — aborting")
+        logger.error("Both attempts failed validation — aborting")
         sys.exit(1)
 
     # ── Create draft folder ───────────────────────────────────────────────────
@@ -150,6 +159,9 @@ def main():
     logger.info("Generating images...")
     generate_images_for_story(story, draft_dir, LOGS_DIR)
 
+    from lib.security import record_validation
+    record_validation(story, scores)
+
     # ── Save story.json ───────────────────────────────────────────────────────
     (draft_dir / "story.json").write_text(
         json.dumps(story, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -164,4 +176,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    from lib.config import AIGuardError
+    try:
+        main()
+    except AIGuardError as exc:
+        logger.error(str(exc))
+        print(f"\n⛔ Stopped by spend guard: {exc}")
+        sys.exit(2)

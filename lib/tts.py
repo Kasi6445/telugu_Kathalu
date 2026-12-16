@@ -97,6 +97,20 @@ def _extract_voice_short(voice_name: str) -> str:
 
 # ── Prompt builder ────────────────────────────────────────────────────────────
 
+def _build_announcement_prompt(text: str, voice_name: str) -> str:
+    """Minimal prompt for short announcements (CTA, titles) — no storytelling wrap."""
+    short = _extract_voice_short(voice_name)
+    style = _VOICE_STYLE.get(short, _DEFAULT_STYLE)
+    return (
+        f"You are {style}. "
+        f"Read the following text EXACTLY ONCE, clearly and warmly, "
+        f"with a friendly, inviting tone. "
+        f"Do NOT repeat, paraphrase, or add anything. "
+        f"Say every word exactly as written, one time only:\n\n"
+        f"{text}"
+    )
+
+
 def _build_scene_prompt(text: str, voice_name: str,
                         scene_num: int = 1, total_scenes: int = 1,
                         scene_context: str = "") -> str:
@@ -298,21 +312,34 @@ def synthesize_story(scenes: list[dict], voice_name: str, audio_dir: Path) -> No
 
 def synthesize_scene(text: str, voice_name: str, output_path: Path,
                      scene_num: int = 1, total_scenes: int = 1,
-                     scene_context: str = "") -> bool:
+                     scene_context: str = "",
+                     gemini_only: bool = False,
+                     prompt_style: str = "story") -> bool:
     """
     Synthesise one scene to MP3. Used by external callers.
-    Tries Gemini TTS first, then Cloud TTS.
+    prompt_style: "story" (full cinematic prompt) | "announcement" (short direct read)
+    Tries Gemini TTS first; falls back to Cloud TTS unless gemini_only=True.
     """
-    return _synthesize_scene_file(text, voice_name, output_path, scene_num, total_scenes, scene_context)
+    return _synthesize_scene_file(
+        text, voice_name, output_path,
+        scene_num, total_scenes, scene_context,
+        gemini_only=gemini_only,
+        prompt_style=prompt_style,
+    )
 
 
 def _synthesize_scene_file(text: str, voice_name: str, output_path: Path,
                             scene_num: int, total_scenes: int,
-                            scene_context: str = "") -> bool:
+                            scene_context: str = "",
+                            gemini_only: bool = False,
+                            prompt_style: str = "story") -> bool:
     """Inner per-scene synthesiser: Gemini TTS → Cloud TTS fallback."""
     for attempt in range(1, 4):  # up to 3 attempts (extra one for sanity-check retry)
         try:
-            prompt = _build_scene_prompt(text, voice_name, scene_num, total_scenes, scene_context)
+            if prompt_style == "announcement":
+                prompt = _build_announcement_prompt(text, voice_name)
+            else:
+                prompt = _build_scene_prompt(text, voice_name, scene_num, total_scenes, scene_context)
             pcm    = _gemini_raw_pcm(prompt, voice_name)
             _pcm_to_mp3(pcm, output_path)
 
@@ -331,6 +358,12 @@ def _synthesize_scene_file(text: str, voice_name: str, output_path: Path,
             logger.warning(f"Gemini TTS attempt {attempt}/3 failed: {exc}")
             if attempt < 3:
                 time.sleep(3)
+
+    if gemini_only:
+        raise RuntimeError(
+            f"Gemini TTS failed for {output_path.name} after 3 attempts "
+            f"and gemini_only=True — refusing Chirp3-HD fallback."
+        )
 
     return _cloud_tts_synthesize(text, voice_name, output_path)
 
@@ -373,6 +406,8 @@ def _cloud_tts_synthesize(text: str, voice_name: str, output_path: Path) -> bool
     ssml = _to_ssml(text)
 
     for attempt in range(1, 3):
+        from lib.cost_tracker import check_and_count_call
+        check_and_count_call("tts")
         try:
             client = texttospeech.TextToSpeechClient()
             response = client.synthesize_speech(
