@@ -103,6 +103,7 @@ TTS_PREVIEW_CEILING_USD: float = 1.00
 _session_total: float = 0.0
 _tts_session_total: float = 0.0   # tracked separately for the TTS ceiling check
 _session_lock = threading.Lock()
+_audit_write_lock = threading.Lock()
 _stage_ctx = threading.local()   # per-thread stage label
 
 
@@ -132,9 +133,10 @@ def _logs_dir() -> Path:
 
 def _append_record(record: dict) -> None:
     log_path = _logs_dir() / "cost_audit.jsonl"
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(log_path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    with _audit_write_lock:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def _resolve_model_key(model: str) -> str:

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Build static category landing pages for SEO."""
 import json, os, re, sys
+import html
 from datetime import date
 from pathlib import Path
 
-sys.stdout.reconfigure(encoding="utf-8")
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
 
 ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT))
+from lib.security import valid_slug, safe_media_url
 INDEX_JSON = ROOT / "stories" / "index.json"
 SITEMAP = ROOT / "sitemap.xml"
 
@@ -37,31 +41,24 @@ def build_page(code, slug, te_name, en_name, color, stories):
     canonical = f"https://www.telugukathalu.in/{slug}/"
     desc = intro[:150]
 
-    # Schema.org ItemList
-    items = ",\n        ".join(
-        f'{{"@type":"ListItem","position":{i+1},"url":"https://www.telugukathalu.in/story/{s["slug"]}/","name":{json.dumps(s["title"])}}}'
-        for i, s in enumerate(stories)
-    )
-    schema = f"""{{
-      "@context": "https://schema.org",
-      "@type": "ItemList",
-      "name": "{te_name}",
-      "url": "{canonical}",
-      "numberOfItems": {len(stories)},
-      "itemListElement": [
-        {items}
-      ]
-    }}"""
+    schema = json.dumps({
+        "@context": "https://schema.org", "@type": "ItemList", "name": te_name,
+        "url": canonical, "numberOfItems": len(stories), "itemListElement": [
+            {"@type": "ListItem", "position": i + 1,
+             "url": f"https://www.telugukathalu.in/story/{valid_slug(story['slug'])}/",
+             "name": story["title"]} for i, story in enumerate(stories)
+        ]
+    }, ensure_ascii=False).replace("<", "\\u003c")
 
     # Story cards
     cards = "\n".join(
-        f"""      <a class="v-card" href="/story/{s['slug']}/" aria-label="{s['title']}">
+        f"""      <a class="v-card" href="/story/{valid_slug(s['slug'])}/" aria-label="{html.escape(s['title'], quote=True)}">
         <div class="v-card-img">
-          <img loading="lazy" src="{s['thumbnail']}" alt="{s['title']}">
+          <img loading="lazy" src="{html.escape(safe_media_url(s['thumbnail']), quote=True)}" alt="{html.escape(s['title'], quote=True)}">
         </div>
         <div class="v-card-body">
-          <div class="v-card-title">{s['title']}</div>
-          <p class="v-card-moral">💡 {s.get('moral','')}</p>
+          <div class="v-card-title">{html.escape(s['title'], quote=True)}</div>
+          <p class="v-card-moral">💡 {html.escape(s.get('moral',''), quote=True)}</p>
         </div>
       </a>"""
         for s in stories
@@ -75,7 +72,7 @@ def build_page(code, slug, te_name, en_name, color, stories):
   <title>{te_name} - తెలుగు కథలు | Telugu Kathalu</title>
   <meta name="description" content="{desc}">
   <link rel="canonical" href="{canonical}">
-  <link rel="stylesheet" href="/static/style.css?v=32">
+  <link rel="stylesheet" href="/static/style.css?v=33">
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Telugu:wght@400;700&display=swap" rel="stylesheet">
   <script type="application/ld+json">{schema}</script>
 </head>
@@ -83,10 +80,10 @@ def build_page(code, slug, te_name, en_name, color, stories):
 
 <header id="main-header">
   <div class="header-top">
-    <button id="cat-back-btn" onclick="history.back()" aria-label="అన్ని కథలు">
+    <a href="/" id="cat-back-btn" aria-label="అన్ని కథలు" style="text-decoration:none">
       <span class="back-arrow">←</span>
       <span id="cat-back-label">అన్నీ</span>
-    </button>
+    </a>
     <div class="header-brand" id="header-brand">
       <a href="/" style="text-decoration:none;color:inherit;display:flex;align-items:center;gap:6px">
         <span class="brand-icon">📖</span>

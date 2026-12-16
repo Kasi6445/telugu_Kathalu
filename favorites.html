@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://www.googletagmanager.com">
-  <link rel="stylesheet" href="static/style.css?v=31">
+  <link rel="stylesheet" href="static/style.css?v=33">
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Telugu:wght@400;700&display=swap" rel="stylesheet">
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-39G2696KDV"></script>
   <script>
@@ -28,6 +28,7 @@
     gtag('js', new Date());
     gtag('config', 'G-39G2696KDV');
   </script>
+  <script src="/static/security.js?v=1"></script>
 </head>
 <body>
 
@@ -103,16 +104,16 @@
           const cat  = CATEGORIES[story.category] || CATEGORIES.neeti;
           const card = document.createElement('div');
           card.className = 'v-card';
-          card.onclick = () => window.location.href = `/story/${story.slug || story.id}/`;
+          card.onclick = () => window.location.href = StorySecurity.storyPath(story.slug || story.id);
           card.innerHTML = `
             <div class="v-card-img">
-              <img loading="lazy" src="${story.thumbnail}" alt="${story.title}">
-              <span class="v-cat-tag" style="background:rgba(0,0,0,0.6);color:${cat.color}">${cat.emoji} ${cat.name}</span>
+              <img loading="lazy" src="${StorySecurity.html(StorySecurity.media(story.thumbnail))}" alt="${StorySecurity.html(story.title)}">
+              <span class="v-cat-tag" style="background:rgba(0,0,0,0.6);color:${StorySecurity.html(cat.color)}">${StorySecurity.html(cat.emoji)} ${StorySecurity.html(cat.name)}</span>
             </div>
             <div class="v-card-body">
-              <div class="v-card-title">${story.title}</div>
-              <p class="v-card-moral">💡 ${story.moral}</p>
-              <div class="v-card-date">${story.date}</div>
+              <div class="v-card-title">${StorySecurity.html(story.title)}</div>
+              <p class="v-card-moral">💡 ${StorySecurity.html(story.moral)}</p>
+              <div class="v-card-date">${StorySecurity.html(story.date)}</div>
             </div>`;
           grid.appendChild(card);
         });

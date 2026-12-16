@@ -12,3 +12,13 @@ stories/*/images/
 stories/*/audio/
 drafts/*/images/
 drafts/*/audio/
+
+# Private OAuth credentials, generated tokens and deployment artifacts
+client_secrets*.json
+youtube_token*.json
+*credentials*.json
+*.pem
+*.key
+public/
+.security-venv/
+requirements-resolved.txt

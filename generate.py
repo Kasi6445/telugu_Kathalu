@@ -85,7 +85,7 @@ def main():
 
         logger.info(f"Forced slot: {cat_key}/{sub_key} — {topic}")
     else:
-        cat_key, sub_key, topic = pick_next_slot(categories, stories)
+        cat_key, sub_key, topic = pick_next_slot(categories, stories, allow_expansion=not args.dry_run)
 
     cat = categories[cat_key]
     sub = cat["subcategories"][sub_key]
@@ -149,6 +149,9 @@ def main():
     # ── Images ────────────────────────────────────────────────────────────────
     logger.info("Generating images...")
     generate_images_for_story(story, draft_dir, LOGS_DIR)
+
+    from lib.security import record_validation
+    record_validation(story, scores)
 
     # ── Save story.json ───────────────────────────────────────────────────────
     (draft_dir / "story.json").write_text(

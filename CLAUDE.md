@@ -20,7 +20,7 @@ node scripts/bump-css-version.js
 ```
 
 ### Current version
-`v=31`
+`v=33`
 
 ### Files that reference the version
 - `index.html`

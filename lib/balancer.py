@@ -7,7 +7,7 @@ from lib.config import make_client, save_categories
 logger = logging.getLogger(__name__)
 
 
-def pick_next_slot(categories: dict, index_stories: list) -> tuple[str, str, str]:
+def pick_next_slot(categories: dict, index_stories: list, *, allow_expansion: bool = True) -> tuple[str, str, str]:
     """Return (cat_key, sub_key, topic) for the next story slot.
 
     Uses subcategory-aware least-count balancing with random tiebreak so no
@@ -30,6 +30,9 @@ def pick_next_slot(categories: dict, index_stories: list) -> tuple[str, str, str
     sub_data    = categories[cat_key]["subcategories"][sub_key]
     used_topics = {s.get("topic") for s in index_stories if s.get("topic")}
     available   = [t for t in sub_data["topics"] if t not in used_topics]
+
+    if not available and not allow_expansion:
+        return cat_key, sub_key, "[No unused topics; dry run does not expand topics]"
 
     if not available:
         logger.info(f"All topics used in {cat_key}/{sub_key} — auto-expanding via Gemini")

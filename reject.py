@@ -11,6 +11,7 @@ import shutil
 import stat
 import sys
 from pathlib import Path
+from lib.security import timestamp_path, reject_links
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -24,7 +25,8 @@ def main():
         sys.exit(1)
 
     ts        = sys.argv[1]
-    draft_dir = DRAFTS_DIR / ts
+    draft_dir = timestamp_path(DRAFTS_DIR, ts)
+    reject_links(draft_dir)
 
     if not draft_dir.exists():
         print(f"Error: draft '{ts}' not found in drafts/")

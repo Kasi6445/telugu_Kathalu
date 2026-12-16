@@ -14,6 +14,7 @@ import stat
 import sys
 from datetime import datetime
 from pathlib import Path
+from lib.security import timestamp_path, require_validation, reject_links
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -42,7 +43,8 @@ def main():
         sys.exit(1)
 
     ts        = sys.argv[1]
-    draft_dir = DRAFTS_DIR / ts
+    draft_dir = timestamp_path(DRAFTS_DIR, ts)
+    reject_links(draft_dir)
     story_file = draft_dir / "story.json"
 
     if not draft_dir.exists():
@@ -55,6 +57,9 @@ def main():
 
     with open(story_file, "r", encoding="utf-8") as f:
         story = json.load(f)
+    require_validation(story)
+    if story.get("id") != ts:
+        raise ValueError("Draft ID does not match its directory")
 
     # ── Completeness check ────────────────────────────────────────────────────
     # Media is served from R2; local dirs are absent after generate-stories.yml
@@ -78,7 +83,8 @@ def main():
 
     # ── Move draft → stories/<timestamp>/ ────────────────────────────────────
     from lib.config import STORIES_DIR
-    dest_dir = STORIES_DIR / ts
+    dest_dir = timestamp_path(STORIES_DIR, ts)
+    reject_links(dest_dir)
 
     if dest_dir.exists():
         logger.warning(f"stories/{ts}/ already exists — overwriting")
@@ -113,6 +119,8 @@ def main():
     write_story_page(_slug, _html, output_root=str(BASE_DIR))
     (BASE_DIR / "_redirects").write_text(generate_redirects(_idx["stories"]), encoding="utf-8")
     (BASE_DIR / "sitemap.xml").write_text(generate_sitemap_xml(_idx["stories"]), encoding="utf-8")
+    from lib.homepage_writer import build_homepage
+    build_homepage(BASE_DIR)
     logger.info(f"SEO pages regenerated (slug: {_slug})")
 
     # ── Remove draft ──────────────────────────────────────────────────────────

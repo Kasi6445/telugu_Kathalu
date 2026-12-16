@@ -5,6 +5,7 @@ from typing import Any
 from google.genai import types
 
 from lib.config import make_client
+from lib.security import validate_scores
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,7 @@ Return ONLY valid JSON:
             if text is None:
                 raise RuntimeError("Validator got no response text")
             result = json.loads(text)
+            validate_scores(result)
 
             avg = (
                 result["telugu_grammar"]
@@ -71,7 +73,7 @@ Return ONLY valid JSON:
             result["average"] = round(avg, 2)
             result["passed"]  = (
                 avg >= SCORE_THRESHOLD
-                and result.get("content_safety", "ok") == "ok"
+                and result.get("content_safety") == "ok"
             )
 
             status = "PASS" if result["passed"] else "FAIL"
@@ -84,11 +86,6 @@ Return ONLY valid JSON:
         except Exception as exc:
             logger.warning(f"Validation attempt {attempt} failed: {exc}")
 
-    # Validator itself errored — don't block story generation
-    logger.error("Validator unavailable — defaulting to pass")
-    return {
-        "telugu_grammar": 7, "emotional_depth": 7,
-        "moral_clarity": 7,  "narrative_flow": 7,
-        "average": 7.0, "passed": True,
-        "content_safety": "ok", "notes": "validator unavailable",
-    }
+    logger.error("Validator unavailable or unsafe response — draft rejected")
+    return {"average": 0.0, "passed": False, "content_safety": "unverified",
+            "notes": "validator unavailable or invalid response"}
