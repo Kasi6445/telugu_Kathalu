@@ -104,43 +104,38 @@ def _get_working_gemini_model() -> str | None:
 
     _gemini_probe_done = True   # set before probing — avoids re-entry on concurrent calls
 
-    client = _gemini_client()
-    probe_config = types.GenerateContentConfig(
-        response_modalities=["IMAGE", "TEXT"],
-    )
+    import os
+    forced = os.getenv("IMAGE_MODEL", "").strip()
+    if forced:
+        _cached_gemini_model = forced
+        logger.info(f"[IMAGE MODEL] Using {forced} (IMAGE_MODEL override, no probe)")
+        return _cached_gemini_model
 
+    client = _gemini_client()
+
+    # Free metadata lookup instead of the old probe, which generated a real
+    # (paid) image on every run just to test access.
     for model in _GEMINI_IMAGE_MODELS:
         try:
-            logger.info(f"[IMAGE MODEL] Probing {model}...")
-            resp = client.models.generate_content(
-                model=model,
-                contents=[types.Part(text="A simple red circle on white background.")],
-                config=probe_config,
-            )
-            # If we reach here, the model responded — check for image data
-            for part in resp.candidates[0].content.parts:
-                if getattr(part, "inline_data", None) and part.inline_data.data:
-                    _cached_gemini_model = model
-                    logger.info(f"[IMAGE MODEL] Using {model}")
-                    print(f"[IMAGE MODEL] Using {model}", flush=True)
-                    return _cached_gemini_model
-
-            # Model responded but returned no image data — try next
-            logger.warning(f"[IMAGE MODEL] {model} responded but returned no image data — trying next")
-
+            logger.info(f"[IMAGE MODEL] Checking {model}...")
+            client.models.get(model=model)
+            _cached_gemini_model = model
+            logger.info(f"[IMAGE MODEL] Using {model}")
+            print(f"[IMAGE MODEL] Using {model}", flush=True)
+            return _cached_gemini_model
         except Exception as exc:
             err = str(exc)
-            if "429" in err or "RESOURCE_EXHAUSTED" in err:
-                # Model is accessible — quota-limited on probe, but it works
-                _cached_gemini_model = model
-                logger.info(f"[IMAGE MODEL] Using {model} (quota-limited on probe — model is accessible)")
-                print(f"[IMAGE MODEL] Using {model}", flush=True)
-                return _cached_gemini_model
-            # Not found / not available / permission error → try next
-            logger.warning(
-                f"[IMAGE MODEL] {model} not accessible: "
-                f"{exc.__class__.__name__}: {str(exc)[:120]} — trying next"
-            )
+            if any(m in err for m in ("404", "NOT_FOUND", "403", "PERMISSION_DENIED")):
+                logger.warning(
+                    f"[IMAGE MODEL] {model} not accessible: "
+                    f"{exc.__class__.__name__}: {err[:120]} — trying next"
+                )
+                continue
+            # Lookup itself failed for another reason (network, 429): assume the
+            # model exists; the real call's own fallback handles a bad pick.
+            _cached_gemini_model = model
+            logger.info(f"[IMAGE MODEL] Using {model} (lookup inconclusive: {err[:80]})")
+            return _cached_gemini_model
 
     # No Gemini model worked
     _cached_gemini_model = None

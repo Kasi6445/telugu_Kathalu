@@ -41,5 +41,16 @@ jobs:
           git add -A drafts/
           git diff --quiet --cached && echo "Nothing to promote" && exit 0
           git commit -m "Promote drafts $(date -u +%Y-%m-%dT%H:%M)"
-          git pull --rebase origin master
-          git push
+          # Show anything promote left behind that is not part of the commit
+          # (this used to make `git pull --rebase` refuse to run).
+          echo "Left unstaged after commit:"; git status --porcelain
+          for attempt in 1 2 3; do
+            if git pull --rebase --autostash origin master && git push origin HEAD:master; then
+              exit 0
+            fi
+            echo "Push attempt $attempt failed; retrying in 10s"
+            git rebase --abort 2>/dev/null || true
+            sleep 10
+          done
+          echo "Could not push after 3 attempts" >&2
+          exit 1
