@@ -79,7 +79,12 @@ def _gemini_client() -> genai.Client:
 
 def _vertex_client() -> genai.Client:
     # Always Vertex AI — used exclusively for Imagen which has no AI Studio equivalent.
-    return genai.Client(vertexai=True, project=GCP_PROJECT_ID, location=GCP_LOCATION)
+    from lib.config import require_ai_enabled
+    from lib.cost_tracker import CostTrackedClient
+    require_ai_enabled("Imagen client")
+    return CostTrackedClient(
+        genai.Client(vertexai=True, project=GCP_PROJECT_ID, location=GCP_LOCATION)
+    )
 
 
 # ── Gemini model discovery ────────────────────────────────────────────────────

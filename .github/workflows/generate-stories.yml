@@ -1,8 +1,14 @@
 name: Generate Stories
 
+# SPEND GUARD: this workflow is the only one that calls paid AI APIs.
+# It does nothing unless the repository variable AI_ENABLED is set to 'true'
+# (Settings > Secrets and variables > Actions > Variables). Leave it unset
+# while you have no AI credits. Budget per run comes from AI_MAX_USD_PER_RUN
+# and AI_MAX_CALLS_PER_RUN variables (defaults: $1.50, 80 calls).
 on:
+  # Re-enable only after AI_ENABLED is set and billing alerts exist:
   # schedule:
-    # - cron: '7 */2 * * *'    # generate 12x/day
+  #   - cron: '7 3 * * *'    # 1 story a day
   workflow_dispatch:
 
 concurrency:
@@ -16,6 +22,7 @@ permissions:
 
 jobs:
   generate:
+    if: ${{ vars.AI_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -42,6 +49,9 @@ jobs:
           GCP_PROJECT_ID: telugu-kathalu-493805
           GCP_LOCATION: us-central1
           ALLOW_AI_STUDIO: 'false'
+          AI_ENABLED: ${{ vars.AI_ENABLED }}
+          AI_MAX_USD_PER_RUN: ${{ vars.AI_MAX_USD_PER_RUN || '1.50' }}
+          AI_MAX_CALLS_PER_RUN: ${{ vars.AI_MAX_CALLS_PER_RUN || '80' }}
           R2_BASE_URL: https://pub-558b12062e854257a35815cd84959ad0.r2.dev
 
       - name: Upload draft media to R2

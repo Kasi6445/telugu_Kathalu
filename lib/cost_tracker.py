@@ -103,6 +103,74 @@ TTS_PREVIEW_CEILING_USD: float = 1.00
 _session_total: float = 0.0
 _tts_session_total: float = 0.0   # tracked separately for the TTS ceiling check
 _session_lock = threading.Lock()
+
+# ── Per-run budget (hard stop) ────────────────────────────────────────────────
+# Read from the environment on every check so tests and CI can set them.
+#   AI_MAX_CALLS_PER_RUN : max paid API calls in one process   (default 80)
+#   AI_MAX_USD_PER_RUN   : max estimated USD in one process    (default 1.50)
+# Image calls carry no usage metadata, so they are counted at a flat estimate.
+_IMAGE_CALL_USD_ESTIMATE = 0.04
+_run_calls: int = 0
+_image_session_total: float = 0.0
+
+
+def _guard_base():
+    from lib.config import AIGuardError
+    return AIGuardError
+
+
+class BudgetExceededError(_guard_base()):
+    """Raised before a paid call that would exceed the per-run budget."""
+
+
+def _budget_limits() -> tuple[int, float]:
+    import os
+    try:
+        max_calls = int(os.getenv("AI_MAX_CALLS_PER_RUN", "80"))
+    except ValueError:
+        max_calls = 80
+    try:
+        max_usd = float(os.getenv("AI_MAX_USD_PER_RUN", "1.50"))
+    except ValueError:
+        max_usd = 1.50
+    return max_calls, max_usd
+
+
+def check_and_count_call(kind: str = "text") -> None:
+    """Count one paid call; raise BudgetExceededError if it would break the budget.
+
+    Also re-checks the AI kill switch, so a client created earlier cannot keep
+    spending after AI_ENABLED is switched off.
+    """
+    global _run_calls, _image_session_total
+    from lib.config import require_ai_enabled
+    require_ai_enabled(f"{kind} call")
+    max_calls, max_usd = _budget_limits()
+    with _session_lock:
+        spent = _session_total + _image_session_total
+        extra = _IMAGE_CALL_USD_ESTIMATE if kind == "image" else 0.0
+        if _run_calls + 1 > max_calls:
+            raise BudgetExceededError(
+                f"[BUDGET] {max_calls} paid calls already made this run "
+                f"(AI_MAX_CALLS_PER_RUN). Stopping before call {_run_calls + 1}."
+            )
+        if spent + extra > max_usd:
+            raise BudgetExceededError(
+                f"[BUDGET] Estimated spend ${spent:.3f} would pass "
+                f"AI_MAX_USD_PER_RUN=${max_usd:.2f}. Stopping."
+            )
+        _run_calls += 1
+        _image_session_total += extra
+
+
+def reset_run_budget() -> None:
+    """Reset call/spend counters (tests only)."""
+    global _run_calls, _image_session_total, _session_total, _tts_session_total
+    with _session_lock:
+        _run_calls = 0
+        _image_session_total = 0.0
+        _session_total = 0.0
+        _tts_session_total = 0.0
 _audit_write_lock = threading.Lock()
 _stage_ctx = threading.local()   # per-thread stage label
 
@@ -385,6 +453,7 @@ class _TrackedModels:
         self._real = real_models
 
     def generate_content(self, model: str, contents, config=None, **kwargs):
+        check_and_count_call("image" if "image" in model.lower() else "text")
         # ── Pre-call TTS ceiling guard ────────────────────────────────────────
         # Runs BEFORE the API call so the charge is never incurred when the
         # ceiling is exceeded.  Only applied to preview TTS models.
@@ -426,6 +495,11 @@ class _TrackedModels:
             # Cost tracking must NEVER break the pipeline.
             pass
         return response
+
+    def generate_images(self, *args, **kwargs):
+        """Imagen calls: counted against the budget at a flat per-image estimate."""
+        check_and_count_call("image")
+        return self._real.generate_images(*args, **kwargs)
 
     def __getattr__(self, name):
         return getattr(self._real, name)

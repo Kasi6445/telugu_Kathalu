@@ -406,6 +406,8 @@ def _cloud_tts_synthesize(text: str, voice_name: str, output_path: Path) -> bool
     ssml = _to_ssml(text)
 
     for attempt in range(1, 3):
+        from lib.cost_tracker import check_and_count_call
+        check_and_count_call("tts")
         try:
             client = texttospeech.TextToSpeechClient()
             response = client.synthesize_speech(
